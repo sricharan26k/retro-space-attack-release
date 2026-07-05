@@ -1,0 +1,60 @@
+name: Build Release AAB (Play Store)
+
+# Builds a signed .aab (Android App Bundle) ready to upload to the Play
+# Console. Requires you to create a keystore once and add it to this
+# repo's secrets first — see android/RELEASE_SIGNING.md for the exact
+# steps. Trigger manually from the Actions tab when you're ready to ship
+# a new version.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Build web assets
+        run: npx vite build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Decode signing keystore
+        working-directory: android/app
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x android/gradlew
+
+      - name: Build signed release AAB
+        working-directory: android
+        env:
+          RELEASE_STORE_FILE: release.keystore
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew bundleRelease --no-daemon
+
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-space-attack-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Remove keystore from workspace
+        if: always()
+        working-directory: android/app
+        run: rm -f release.keystore
